@@ -6,7 +6,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 # FreeType and TrueType fonts for certificate rendering
 RUN apt-get update && apt-get install -y --no-install-recommends \
