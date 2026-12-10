@@ -82,14 +82,29 @@ def test_failed_logins_are_rate_limited_per_address(real_auth):
     assert TestClient(app, client=("198.51.100.7", 50000)).post("/api/auth/login", json=good).status_code == 200
 
 
-def test_rate_limiter_memory_is_bounded():
+def test_ipv6_logins_are_limited_by_prefix(real_auth):
+    wrong = {"username": "admin", "password": "wrong-password"}
+    for i in range(10):
+        assert TestClient(app, client=(f"2001:db8:0:1::{i + 1:x}", 50000)).post("/api/auth/login", json=wrong).status_code == 401
+    assert TestClient(app, client=("2001:db8:0:1::ffff", 50000)).post("/api/auth/login", json=wrong).status_code == 429
+    assert TestClient(app, client=("2001:db8:0:2::1", 50000)).post("/api/auth/login", json=wrong).status_code == 401
+
+
+def test_rate_limiter_memory_is_bounded_without_forgetting_blocks():
     from app.services.auth import RateLimiter
 
     limiter = RateLimiter(limit=2, window_seconds=60, max_keys=3)
     for key in ("a", "b", "c", "d"):
-        limiter.record(key)
+        assert limiter.acquire(key)
     assert len(limiter._hits) == 3
     assert "a" not in limiter._hits
+
+    full = RateLimiter(limit=1, window_seconds=60, max_keys=2)
+    assert full.acquire("x") and full.acquire("y")
+    assert not full.acquire("z")
+    assert not full.acquire("x")
+    full.release("y")
+    assert full.acquire("z")
 
 
 def test_legacy_password_hash_still_logs_in_and_is_upgraded(real_auth):

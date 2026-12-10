@@ -373,15 +373,16 @@ def health():
 @app.post("/api/auth/login")
 def login(payload: LoginRequest, request: Request, response: Response, db: Any = Depends(get_db)):
     address = client_address(request)
-    if login_limiter.blocked(address):
+    # Counted before the password is checked so parallel requests cannot overshoot the limit.
+    if not login_limiter.acquire(address):
         raise HTTPException(429, "Too many failed attempts. Try again later.")
     user_doc = db.admin_users.find_one({"username": payload.username.strip()})
     user = AdminUser.from_doc(user_doc)
     if not user or not verify_password(
         payload.password, user.password_hash, user.salt, user_doc.get("iterations", LEGACY_PBKDF2_ITERATIONS)
     ):
-        login_limiter.record(address)
         raise HTTPException(401, "Invalid username or password")
+    login_limiter.release(address)
     token, expires_at = create_admin_session(db, user, duration_hours=settings.auth_session_hours)
     # The browser keeps the session in an HttpOnly cookie so page scripts never see the token.
     response.set_cookie(

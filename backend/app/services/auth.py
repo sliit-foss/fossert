@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import secrets
 import threading
 import time
@@ -44,7 +45,7 @@ def token_digest(token: str) -> str:
 
 
 class RateLimiter:
-    """Counts recent failures per key and blocks a key that reaches the limit."""
+    """Counts recent attempts per key and refuses a key that has reached the limit."""
 
     # shortcut: kept in process memory, so it resets on restart and is not shared
     # between instances; move it to MongoDB before running more than one instance.
@@ -65,32 +66,59 @@ class RateLimiter:
             del self._hits[key]
         return hits
 
-    def blocked(self, key: str) -> bool:
-        with self._lock:
-            return len(self._recent(key, time.monotonic())) >= self.limit
+    def _make_room(self, now: float) -> bool:
+        for key in list(self._hits):
+            self._recent(key, now)
+        if len(self._hits) < self.max_keys:
+            return True
+        for key, hits in self._hits.items():
+            if len(hits) < self.limit:
+                del self._hits[key]
+                return True
+        return False
 
-    def record(self, key: str) -> None:
+    def acquire(self, key: str) -> bool:
+        """Count one attempt in a single locked step. False when the key is at its limit."""
         now = time.monotonic()
         with self._lock:
             hits = self._recent(key, now)
+            if len(hits) >= self.limit:
+                return False
             if key not in self._hits:
-                if len(self._hits) >= self.max_keys:
-                    del self._hits[next(iter(self._hits))]
+                # A full table of blocked keys refuses new ones rather than forgetting a block.
+                if len(self._hits) >= self.max_keys and not self._make_room(now):
+                    return False
                 self._hits[key] = hits
             hits.append(now)
+            return True
+
+    def release(self, key: str) -> None:
+        """Give back an attempt counted by acquire, for one that turned out to be valid."""
+        with self._lock:
+            hits = self._hits.get(key)
+            if hits:
+                hits.pop()
+                if not hits:
+                    del self._hits[key]
 
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
 
 
-# Failed logins per client address. Successful logins are not counted, so an
-# admin is only held back by failures coming from the same address.
+# Failed logins per client address. A successful login gives its attempt back, so
+# an admin is only held back by failures coming from the same address.
 login_limiter = RateLimiter(limit=10, window_seconds=15 * 60)
 
 
 def client_address(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    host = request.client.host if request.client else "unknown"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    # One IPv6 subscriber controls a whole /64, so the prefix is limited, not the address.
+    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else host
 
 
 def create_admin_session(db: Any, user: AdminUser, duration_hours: int = 72) -> tuple[str, datetime]:
