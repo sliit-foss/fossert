@@ -14,7 +14,7 @@ dependencies = [
   "python-multipart>=0.0.20,<1",
   "email-validator>=2.2,<3",
   "pillow>=11,<13",
-  "reportlab>=4.2,<5",
+  "reportlab>=4.2,<6",
 ]
 
 [project.optional-dependencies]
