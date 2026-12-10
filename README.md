@@ -195,6 +195,29 @@ A sanitized CSV example is available at [`frontend/public/samples/participants.c
 - **Same origin.** Serve the frontend and `/api` from the same origin; the admin session cookie is `SameSite=Strict`.
 - See the [deployment checklist](SECURITY.md#deployment-checklist) before exposing an instance to the internet.
 
+### Google Cloud Run
+
+The image serves the frontend and the API from one origin, so a single Cloud Run service runs the whole app. It needs a Cloud Storage bucket for `DATA_DIR`, the secrets in Secret Manager and a service account that can read both.
+
+```bash
+gcloud run deploy fossert --source . --region REGION \
+  --service-account RUNTIME_SERVICE_ACCOUNT --allow-unauthenticated \
+  --execution-environment gen2 \
+  --add-volume 'name=data,type=cloud-storage,bucket=BUCKET,mount-options=uid=10001;gid=10001' \
+  --add-volume-mount volume=data,mount-path=/app/data \
+  --set-secrets MONGODB_URI=MONGODB_SECRET:latest,SUPERUSER_PASSWORD=ADMIN_SECRET:latest,SMTP_APP_PASSWORD=SMTP_SECRET:latest \
+  --set-env-vars '^|^MONGODB_DB_NAME=DATABASE|SMTP_USERNAME=SENDER|SMTP_SENDER_EMAIL=SENDER|FRONTEND_ORIGIN=https://SITE_ADDRESS|FORWARDED_ALLOW_IPS=169.254.0.0/16' \
+  --no-cpu-throttling --max-instances 1 --memory 1Gi --timeout 3600
+```
+
+- `--no-cpu-throttling` keeps CPU available for generation and sending after a request returns.
+- `--max-instances 1` is required: the delivery queue and the login limit live in one process.
+- The instance can scale to zero when idle. Keep the admin page open while a batch is sending; its live connection keeps the instance running.
+- The MongoDB Atlas network access list must allow Cloud Run's outgoing addresses.
+- `FORWARDED_ALLOW_IPS=169.254.0.0/16` trusts Cloud Run's internal proxy so the login limit sees each visitor's real address.
+- Give the runtime service account `roles/storage.objectUser` on the bucket and wait a minute before the first deploy; the mount fails until the permission has taken effect.
+- For a custom domain, deploy to a region that supports Cloud Run domain mappings, such as `asia-southeast1`.
+
 ## Contributing
 
 Contributions are welcome:
