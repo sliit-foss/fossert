@@ -30,6 +30,17 @@ class DeliveryStatus(str, enum.Enum):
     UNCERTAIN = "UNCERTAIN"
 
 
+def _relocate(doc: dict, *keys: str) -> None:
+    # Imported here because config and services must not depend on the models at import time.
+    from .config import get_settings
+    from .services.files import relocate_data_path
+
+    data_dir = get_settings().data_dir
+    for key in keys:
+        if doc.get(key):
+            doc[key] = relocate_data_path(doc[key], data_dir)
+
+
 class DocumentModel:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
@@ -188,6 +199,7 @@ class Batch(DocumentModel):
         if not doc:
             return None
         d = dict(doc)
+        _relocate(d, "template_path", "font_path")
         doc_id = d.pop("_id", None) or d.pop("id", None)
         return cls(id=str(doc_id), **d)
 
@@ -300,6 +312,7 @@ class Participant(DocumentModel):
         if not doc:
             return None
         d = dict(doc)
+        _relocate(d, "certificate_path", "preview_path")
         doc_id = d.pop("_id", None) or d.pop("id", None)
         return cls(id=str(doc_id), **d)
 

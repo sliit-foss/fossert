@@ -10,6 +10,7 @@ from typing import Any
 from ..config import Settings
 from ..database import SessionLocal
 from ..models import Batch, DeliveryAttempt, DeliveryStatus, Participant, SendRecord
+from .files import relocate_data_path
 from .rendering import is_render_current
 from .smtp import DefiniteSendError, SMTPClient, TransientSendError, UncertainSendError
 from .templates import render_template
@@ -292,7 +293,7 @@ class DeliveryManager:
                 r["_id"]
                 for r in rows
                 if r.get("certificate_revision") == batch.certificate_revision
-                and is_render_current(r.get("certificate_path"))
+                and is_render_current(relocate_data_path(r.get("certificate_path"), self.settings.data_dir))
             ]
         logger.info(
             "delivery_event=batch_ready batch=%s recipients=%s workers=%s",

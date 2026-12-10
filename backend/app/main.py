@@ -59,7 +59,7 @@ from .services.auth import (
 from .services.codes import generate_certificate_code
 from .services.csv_import import csv_safe, parse_participants, resolve_columns, validate_participant
 from .services.delivery import DeliveryManager
-from .services.files import safe_filename
+from .services.files import relocate_data_path, safe_filename
 from .services.fonts import font_display_name, resolve_font_path
 from .services.generation import GenerationManager
 from .services.rendering import is_render_current, make_zip, render_preview_png
@@ -116,6 +116,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def local_file(raw_path: str | None) -> Path | None:
+    """The stored file as it exists on this server, or None when it is not here."""
+    located = relocate_data_path(raw_path, settings.data_dir)
+    return Path(located) if located and Path(located).is_file() else None
+
+
+def require_session_files(batch: Batch) -> tuple[Path, Path]:
+    """The template and font for a session, or a clear error when one is missing here."""
+    if not batch.template_path:
+        raise HTTPException(409, "Upload the certificate template first")
+    template = local_file(batch.template_path)
+    if not template:
+        raise HTTPException(409, "The certificate template for this session is not on this server. Upload it again.")
+    font = resolve_font_path(batch.font_path)
+    if not font.is_file():
+        raise HTTPException(409, "The font for this session is not on this server. Upload it again or use the default font.")
+    return template, font
 
 
 def get_batch_model(db: Any, batch_id: str, include_attempts: bool = True) -> Batch | None:
@@ -435,8 +454,8 @@ def verify_certificate(certificate_code: str, db: Any = Depends(get_db)):
     batch_doc = db.batches.find_one({"_id": participant.batch_id}) if participant.batch_id else None
     workshop_name = batch_doc.get("name") if batch_doc else "SLIIT FOSS Workshop"
 
-    has_pdf = bool(participant.certificate_path and Path(participant.certificate_path).exists())
-    has_preview = bool(participant.preview_path and Path(participant.preview_path).exists())
+    has_pdf = bool(local_file(participant.certificate_path))
+    has_preview = bool(local_file(participant.preview_path))
     issue_date = participant.sent_at or participant.updated_at
 
     return {
@@ -467,22 +486,24 @@ def verify_certificate(certificate_code: str, db: Any = Depends(get_db)):
 @app.get("/api/verify/{certificate_code}/preview")
 def verify_preview(certificate_code: str, db: Any = Depends(get_db)):
     p_doc = participant_by_code(db, certificate_code)
-    if not p_doc or not p_doc.get("preview_path") or not Path(p_doc["preview_path"]).exists():
+    preview_file = local_file(p_doc.get("preview_path")) if p_doc else None
+    if not preview_file:
         raise HTTPException(404, "Certificate preview not available")
     if p_doc.get("is_revoked"):
         raise HTTPException(410, "This certificate has been revoked and preview is unavailable")
-    return FileResponse(p_doc["preview_path"], media_type="image/png")
+    return FileResponse(preview_file, media_type="image/png")
 
 
 @app.get("/api/verify/{certificate_code}/download")
 def verify_download(certificate_code: str, db: Any = Depends(get_db)):
     p_doc = participant_by_code(db, certificate_code)
-    if not p_doc or not p_doc.get("certificate_path") or not Path(p_doc["certificate_path"]).exists():
+    pdf_file = local_file(p_doc.get("certificate_path")) if p_doc else None
+    if not pdf_file:
         raise HTTPException(404, "Certificate PDF not available")
     if p_doc.get("is_revoked"):
         raise HTTPException(410, "This certificate has been revoked by the issuing authority and cannot be downloaded")
     return FileResponse(
-        p_doc["certificate_path"],
+        pdf_file,
         media_type="application/pdf",
         filename=p_doc.get("filename") or f"certificate-{p_doc.get('certificate_code')}.pdf",
     )
@@ -1052,17 +1073,16 @@ def use_default_font(batch_id: str, db: Any = Depends(get_db)):
 @app.get("/api/batches/{batch_id}/template-file", dependencies=[Depends(get_current_admin)])
 def template_file(batch_id: str, db: Any = Depends(get_db)):
     batch = batch_or_404(db, batch_id)
-    if not batch.template_path:
+    template = local_file(batch.template_path)
+    if not template:
         raise HTTPException(404, "Template not uploaded")
-    suffix = Path(batch.template_path).suffix.lower()
-    return FileResponse(batch.template_path, media_type="image/png" if suffix == ".png" else "image/jpeg")
+    return FileResponse(template, media_type="image/png" if template.suffix.lower() == ".png" else "image/jpeg")
 
 
 @app.post("/api/batches/{batch_id}/render-preview", dependencies=[Depends(get_current_admin)])
 def render_live_preview(batch_id: str, payload: PreviewRequest, db: Any = Depends(get_db)):
     batch = batch_or_404(db, batch_id)
-    if not batch.template_path:
-        raise HTTPException(409, "Upload the certificate template first")
+    template, font = require_session_files(batch)
     participant_doc = db.participants.find_one({"_id": payload.participant_id})
     if (
         not participant_doc
@@ -1076,8 +1096,8 @@ def render_live_preview(batch_id: str, payload: PreviewRequest, db: Any = Depend
     if payload.x + payload.w > 1 or payload.y + payload.h > 1:
         raise HTTPException(422, "Name region must stay inside the image")
     png, actual_size, warning = render_preview_png(
-        Path(batch.template_path),
-        resolve_font_path(batch.font_path),
+        template,
+        font,
         participant.name,
         payload.model_dump(exclude={"participant_id"}),
         certificate_code=participant.certificate_code,
@@ -1140,8 +1160,7 @@ def update_region(batch_id: str, payload: RegionUpdate, db: Any = Depends(get_db
 @app.post("/api/batches/{batch_id}/generate", dependencies=[Depends(get_current_admin)])
 def generate(batch_id: str, db: Any = Depends(get_db)):
     batch = batch_or_404(db, batch_id)
-    if not batch.template_path:
-        raise HTTPException(409, "Upload a certificate template first")
+    require_session_files(batch)
     eligible = [
         row for row in batch.participants
         if row.is_current_import and row.is_valid and not row.is_excluded
@@ -1164,8 +1183,7 @@ def generate_participant(batch_id: str, participant_id: str, db: Any = Depends(g
     batch = batch_or_404(db, batch_id)
     if not participant.is_valid or participant.is_excluded:
         raise HTTPException(409, "Only valid included participants can be regenerated")
-    if not batch.template_path:
-        raise HTTPException(409, "Upload a certificate template first")
+    require_session_files(batch)
     if generation.is_running(batch.id) or batch.generation_status == "RUNNING":
         raise HTTPException(409, "Certificate generation is already running for this session")
     if not generation.start(batch.id, participant.id):
@@ -1176,17 +1194,19 @@ def generate_participant(batch_id: str, participant_id: str, db: Any = Depends(g
 @app.get("/api/participants/{participant_id}/preview", dependencies=[Depends(get_current_admin)])
 def preview(participant_id: str, db: Any = Depends(get_db)):
     row = db.participants.find_one({"_id": participant_id})
-    if not row or not row.get("preview_path"):
-        raise HTTPException(404, "Preview not generated")
-    return FileResponse(row["preview_path"], media_type="image/png", headers={"Cache-Control": "no-store"})
+    preview_file = local_file(row.get("preview_path")) if row else None
+    if not preview_file:
+        raise HTTPException(404, "Preview not generated, or its file is not on this server")
+    return FileResponse(preview_file, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/participants/{participant_id}/certificate", dependencies=[Depends(get_current_admin)])
 def certificate(participant_id: str, db: Any = Depends(get_db)):
     row = db.participants.find_one({"_id": participant_id})
-    if not row or not row.get("certificate_path"):
-        raise HTTPException(404, "Certificate not generated")
-    return FileResponse(row["certificate_path"], media_type="application/pdf", filename=row.get("filename"))
+    pdf_file = local_file(row.get("certificate_path")) if row else None
+    if not pdf_file:
+        raise HTTPException(404, "Certificate not generated, or its file is not on this server")
+    return FileResponse(pdf_file, media_type="application/pdf", filename=row.get("filename"))
 
 
 @app.get("/api/batches/{batch_id}/zip", dependencies=[Depends(get_current_admin)])
