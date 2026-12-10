@@ -12,7 +12,6 @@ class Settings(BaseSettings):
     app_port: int = 8000
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "certloop"
-    database_url: str = "mongodb://localhost:27017/certloop"
     data_dir: Path = Path("./data")
     frontend_origin: str = "http://localhost:5173"
     max_upload_mb: int = 25

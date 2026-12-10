@@ -17,7 +17,7 @@ export default function BrandMark({
   const foss = variant === "foss";
   const src = foss
     ? "/branding/FOSS-logo.png"
-    : "/branding/FOSSert Certificate Verification Logo.png";
+    : "/branding/fossert-logo.png";
   const alt = foss ? "SLIIT FOSS Community" : "FOSSert";
 
   return (

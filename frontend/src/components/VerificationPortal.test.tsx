@@ -120,13 +120,13 @@ describe("AdminLoginModal", () => {
     const usernameInput = screen.getByPlaceholderText(/Enter username/i);
     fireEvent.change(usernameInput, { target: { value: "admin" } });
     const passwordInput = screen.getByPlaceholderText(/Enter superuser password/i);
-    fireEvent.change(passwordInput, { target: { value: "sliitfossadmin" } });
+    fireEvent.change(passwordInput, { target: { value: "test-admin-password" } });
 
     const submitBtn = screen.getByRole("button", { name: /^sign in$/i });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
-      expect(api.login).toHaveBeenCalledWith("admin", "sliitfossadmin");
+      expect(api.login).toHaveBeenCalledWith("admin", "test-admin-password");
       expect(onSuccess).toHaveBeenCalledWith("admin");
     });
   });

@@ -1,7 +1,11 @@
 [project]
-name = "certificate-dispatch"
+name = "fossert"
 version = "1.0.0"
-description = "Local-first certificate generation and Gmail SMTP delivery"
+description = "Certificate generation, Gmail SMTP delivery and public verification for SLIIT FOSS events"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Nipun Pramodya Jayasinghe" }]
+maintainers = [{ name = "SLIIT FOSS Community" }]
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",

@@ -3,24 +3,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings
-from app.database import ensure_unique_session_names, relocated_path
+from app.database import ensure_unique_session_names
 
 
 def test_application_sending_cap_is_optional_and_configurable():
     assert Settings(_env_file=None).max_emails_per_day is None
     assert Settings(_env_file=None, max_emails_per_day=350).max_emails_per_day == 350
-
-
-def test_stale_absolute_runtime_path_is_relocated_by_basename(tmp_path):
-    uploads = tmp_path / "uploads"
-    uploads.mkdir()
-    current = uploads / "template.jpg"
-    current.write_bytes(b"image")
-    stale = "/old/project/data/uploads/template.jpg"
-    assert relocated_path(stale, uploads) == str(current.resolve())
-    assert relocated_path("/old/project/data/uploads/missing.jpg", uploads).endswith(
-        "/old/project/data/uploads/missing.jpg"
-    )
 
 
 def test_legacy_session_name_migration_preserves_ids_and_assigns_unique_names():

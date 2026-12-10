@@ -92,7 +92,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "1rem" }}>
           <img
-            src="/branding/FOSSert Certificate Verification Logo.png"
+            src="/branding/fossert-logo.png"
             alt="FOSSert"
             style={{ height: "36px", maxWidth: "80px", objectFit: "contain" }}
           />

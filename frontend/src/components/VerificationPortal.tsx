@@ -72,7 +72,7 @@ export const VerificationPortal: React.FC = () => {
       <div style={{ textAlign: "center", marginBottom: "2.5rem" }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: "16px", marginBottom: "1.25rem" }}>
           <img
-            src="/branding/FOSSert Certificate Verification Logo.png"
+            src="/branding/fossert-logo.png"
             alt="FOSSert Certificate Verification"
             style={{ height: "46px", maxWidth: "220px", objectFit: "contain" }}
           />

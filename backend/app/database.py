@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 import logging
-from pathlib import Path
 from typing import Any, Generator
 import uuid
 
@@ -28,18 +27,6 @@ def clean_session_name(value: str | None) -> str:
 
 def normalized_session_name(value: str) -> str:
     return clean_session_name(value).casefold()
-
-
-def relocated_path(raw_path: str | None, base_dir: Path) -> str | None:
-    if not raw_path:
-        return None
-    p = Path(raw_path)
-    if p.exists():
-        return str(p.resolve())
-    candidate = base_dir / p.name
-    if candidate.exists():
-        return str(candidate.resolve())
-    return raw_path
 
 
 def get_mongo_client() -> MongoClient:
@@ -315,11 +302,3 @@ def ensure_schema(db: Database | None = None) -> None:
     target_db = get_db_instance() if db is None else db
     ensure_indexes(target_db)
     ensure_default_admin(target_db)
-
-
-# Backwards compatibility dummy for tests
-class _Base:
-    metadata = None
-
-Base = _Base()
-engine = None

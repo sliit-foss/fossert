@@ -1,7 +1,8 @@
 {
-  "name": "certificate-dispatch-ui",
+  "name": "fossert-ui",
   "private": true,
   "version": "1.0.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {"dev": "vite", "build": "tsc -b && vite build", "test": "vitest run"},
   "dependencies": {

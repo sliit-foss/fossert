@@ -103,7 +103,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Certificate Dispatch API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="FOSSert API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
