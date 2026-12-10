@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "certloop"
     data_dir: Path = Path("./data")
+    # Folder with the built frontend. When set, the backend serves it from the same origin as the API.
+    static_dir: Path | None = None
     frontend_origin: str = "http://localhost:5173"
     max_upload_mb: int = 25
     delivery_concurrency: int = Field(default=1, ge=1, le=1)

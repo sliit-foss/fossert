@@ -43,7 +43,7 @@ from .schemas import (
     RevokeCertificateRequest,
     StartSendRequest,
 )
-from .security import SecurityMiddleware
+from .security import SecurityMiddleware, SinglePageApp
 from .services.auth import (
     LEGACY_PBKDF2_ITERATIONS,
     SESSION_COOKIE,
@@ -1404,3 +1404,8 @@ def report(batch_id: str, db: Any = Depends(get_db)):
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{safe_filename(batch.name)}-delivery-report.csv"'},
     )
+
+
+# Mounted last so every /api route above takes precedence.
+if settings.static_dir and settings.static_dir.is_dir():
+    app.mount("/", SinglePageApp(directory=settings.static_dir, html=True), name="frontend")
