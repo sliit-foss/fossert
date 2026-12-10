@@ -25,7 +25,6 @@ import {
 import DownloadIcon from "@mui/icons-material/Download";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import BlockRoundedIcon from "@mui/icons-material/BlockRounded";
-import { getAdminToken } from "../api";
 import type { Participant, Status } from "../types";
 
 const color: Record<
@@ -435,7 +434,7 @@ export default function ParticipantTable({
                     <IconButton
                       aria-label={`Download ${participant.name}`}
                       component="a"
-                      href={`/api/participants/${participant.id}/certificate${getAdminToken() ? `?token=${encodeURIComponent(getAdminToken()!)}` : ""}`}
+                      href={`/api/participants/${participant.id}/certificate`}
                     >
                       <DownloadIcon />
                     </IconButton>

@@ -2,7 +2,6 @@ import asyncio
 import csv
 import io
 import json
-import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -44,12 +43,17 @@ from .schemas import (
     RevokeCertificateRequest,
     StartSendRequest,
 )
+from .security import SecurityMiddleware
 from .services.auth import (
+    LEGACY_PBKDF2_ITERATIONS,
+    SESSION_COOKIE,
     create_admin_session,
+    client_address,
     get_current_admin,
-    get_optional_admin,
+    login_limiter,
     revoke_admin_session,
     security,
+    session_token,
     verify_password,
 )
 from .services.codes import generate_certificate_code
@@ -104,6 +108,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="FOSSert API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(SecurityMiddleware, allowed_origin=settings.frontend_origin)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -366,14 +371,28 @@ def health():
 
 
 @app.post("/api/auth/login")
-def login(payload: LoginRequest, db: Any = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, response: Response, db: Any = Depends(get_db)):
+    address = client_address(request)
+    if login_limiter.blocked(address):
+        raise HTTPException(429, "Too many failed attempts. Try again later.")
     user_doc = db.admin_users.find_one({"username": payload.username.strip()})
-    if not user_doc:
-        raise HTTPException(401, "Invalid username or password")
     user = AdminUser.from_doc(user_doc)
-    if not verify_password(payload.password, user.password_hash, user.salt):
+    if not user or not verify_password(
+        payload.password, user.password_hash, user.salt, user_doc.get("iterations", LEGACY_PBKDF2_ITERATIONS)
+    ):
+        login_limiter.record(address)
         raise HTTPException(401, "Invalid username or password")
     token, expires_at = create_admin_session(db, user, duration_hours=settings.auth_session_hours)
+    # The browser keeps the session in an HttpOnly cookie so page scripts never see the token.
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=settings.auth_session_hours * 3600,
+        httponly=True,
+        samesite="strict",
+        secure=settings.frontend_origin.startswith("https://"),
+        path="/api",
+    )
     return {
         "token": token,
         "username": user.username,
@@ -383,11 +402,15 @@ def login(payload: LoginRequest, db: Any = Depends(get_db)):
 
 @app.post("/api/auth/logout")
 def logout(
+    request: Request,
+    response: Response,
     credentials=Security(security),
     db: Any = Depends(get_db),
 ):
-    if credentials and getattr(credentials, "credentials", None):
-        revoke_admin_session(db, credentials.credentials.strip())
+    token = session_token(request, credentials)
+    if token:
+        revoke_admin_session(db, token)
+    response.delete_cookie(SESSION_COOKIE, path="/api")
     return {"ok": True}
 
 
@@ -396,11 +419,14 @@ def auth_me(admin: AdminUser = Depends(get_current_admin)):
     return {"authenticated": True, "username": admin.username}
 
 
+def participant_by_code(db: Any, certificate_code: str) -> dict | None:
+    # Codes are issued in upper case, so an exact match can use the unique index.
+    return db.participants.find_one({"certificate_code": certificate_code.strip().upper()})
+
+
 @app.get("/api/verify/{certificate_code}")
 def verify_certificate(certificate_code: str, db: Any = Depends(get_db)):
-    clean_code = certificate_code.strip()
-    escaped_code = re.escape(clean_code)
-    p_doc = db.participants.find_one({"certificate_code": {"$regex": f"^{escaped_code}$", "$options": "i"}})
+    p_doc = participant_by_code(db, certificate_code)
     if not p_doc:
         raise HTTPException(404, "Certificate not found")
 
@@ -439,9 +465,7 @@ def verify_certificate(certificate_code: str, db: Any = Depends(get_db)):
 
 @app.get("/api/verify/{certificate_code}/preview")
 def verify_preview(certificate_code: str, db: Any = Depends(get_db)):
-    clean_code = certificate_code.strip()
-    escaped_code = re.escape(clean_code)
-    p_doc = db.participants.find_one({"certificate_code": {"$regex": f"^{escaped_code}$", "$options": "i"}})
+    p_doc = participant_by_code(db, certificate_code)
     if not p_doc or not p_doc.get("preview_path") or not Path(p_doc["preview_path"]).exists():
         raise HTTPException(404, "Certificate preview not available")
     if p_doc.get("is_revoked"):
@@ -451,9 +475,7 @@ def verify_preview(certificate_code: str, db: Any = Depends(get_db)):
 
 @app.get("/api/verify/{certificate_code}/download")
 def verify_download(certificate_code: str, db: Any = Depends(get_db)):
-    clean_code = certificate_code.strip()
-    escaped_code = re.escape(clean_code)
-    p_doc = db.participants.find_one({"certificate_code": {"$regex": f"^{escaped_code}$", "$options": "i"}})
+    p_doc = participant_by_code(db, certificate_code)
     if not p_doc or not p_doc.get("certificate_path") or not Path(p_doc["certificate_path"]).exists():
         raise HTTPException(404, "Certificate PDF not available")
     if p_doc.get("is_revoked"):
@@ -1208,7 +1230,7 @@ def configure_email(batch_id: str, payload: EmailConfig, db: Any = Depends(get_d
     return serialize_batch(batch_or_404(db, batch.id))
 
 
-@app.get("/api/smtp/status")
+@app.get("/api/smtp/status", dependencies=[Depends(get_current_admin)])
 def smtp_status():
     return {
         "configured": smtp_configured(),

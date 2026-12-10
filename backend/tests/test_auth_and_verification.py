@@ -15,58 +15,123 @@ from app.services.rendering import render_certificate
 client = TestClient(app)
 
 
-def test_login_and_auth_flow(clean_database):
+def test_login_and_auth_flow(real_auth):
     settings = get_settings()
-    settings.auth_required = True
+    browser = TestClient(app)
 
-    # Attempt login with invalid password
-    bad_login = client.post("/api/auth/login", json={"username": "admin", "password": "wrongpassword"})
+    bad_login = browser.post("/api/auth/login", json={"username": "admin", "password": "wrongpassword"})
     assert bad_login.status_code == 401
 
-    # Login with default superuser credentials
-    login_resp = client.post("/api/auth/login", json={
+    login_resp = browser.post("/api/auth/login", json={
         "username": settings.superuser_username,
         "password": settings.superuser_password,
     })
     assert login_resp.status_code == 200
     data = login_resp.json()
-    assert "token" in data
     assert data["username"] == settings.superuser_username
     token = data["token"]
 
-    # Verify /api/auth/me with Bearer token
-    me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    # The browser session lives in an HttpOnly, same-site cookie.
+    set_cookie = login_resp.headers["set-cookie"].lower()
+    assert set_cookie.startswith("fossert_session=")
+    assert "httponly" in set_cookie
+    assert "samesite=strict" in set_cookie
+    assert browser.get("/api/auth/me").json() == {"authenticated": True, "username": settings.superuser_username}
+    assert browser.get("/api/batches").status_code == 200
+
+    # API clients may send the same token as a Bearer header.
+    api_client = TestClient(app)
+    me_resp = api_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me_resp.status_code == 200
-    assert me_resp.json() == {"authenticated": True, "username": settings.superuser_username}
 
-    # Verify protected route with query param ?token=
-    me_query_resp = client.get(f"/api/auth/me?token={token}")
-    assert me_query_resp.status_code == 200
-    assert me_query_resp.json() == {"authenticated": True, "username": settings.superuser_username}
+    # Tokens in the query string are not accepted, and anonymous requests are rejected.
+    assert api_client.get(f"/api/auth/me?token={token}").status_code == 401
+    assert api_client.get("/api/auth/me").status_code == 401
+    assert api_client.get("/api/batches").status_code == 401
+    assert api_client.get("/api/smtp/status").status_code == 401
 
-    # Verify unauthenticated request is rejected
-    unauth = client.get("/api/auth/me")
-    assert unauth.status_code == 401
+    # Only a digest of the token is stored.
+    with SessionLocal() as db:
+        stored = list(db.admin_sessions.find())
+    assert len(stored) == 1
+    assert token not in str(stored[0])
 
-    # Verify batches route requires authentication
-    batches_unauth = client.get("/api/batches")
-    assert batches_unauth.status_code == 401
-
-    batches_auth = client.get("/api/batches", headers={"Authorization": f"Bearer {token}"})
-    assert batches_auth.status_code == 200
-
-    # Logout
-    logout_resp = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    logout_resp = browser.post("/api/auth/logout")
     assert logout_resp.status_code == 200
-
-    # Token is now revoked
-    revoked = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
-    assert revoked.status_code == 401
+    assert browser.get("/api/auth/me").status_code == 401
+    assert api_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-def test_public_certificate_verification_and_download(clean_database, tmp_path):
+def test_failed_logins_are_rate_limited_per_address(real_auth):
     settings = get_settings()
-    settings.auth_required = True
+    good = {"username": settings.superuser_username, "password": settings.superuser_password}
+    attacker = TestClient(app, client=("203.0.113.9", 50000))
+
+    # Successful logins never use up the allowance.
+    assert [attacker.post("/api/auth/login", json=good).status_code for _ in range(12)] == [200] * 12
+
+    statuses = [
+        attacker.post("/api/auth/login", json={"username": "admin", "password": f"wrong-{i}"}).status_code
+        for i in range(11)
+    ]
+    assert statuses[:10] == [401] * 10
+    assert statuses[10] == 429
+    assert attacker.post("/api/auth/login", json=good).status_code == 429
+
+    # Another address is unaffected.
+    assert TestClient(app, client=("198.51.100.7", 50000)).post("/api/auth/login", json=good).status_code == 200
+
+
+def test_rate_limiter_memory_is_bounded():
+    from app.services.auth import RateLimiter
+
+    limiter = RateLimiter(limit=2, window_seconds=60, max_keys=3)
+    for key in ("a", "b", "c", "d"):
+        limiter.record(key)
+    assert len(limiter._hits) == 3
+    assert "a" not in limiter._hits
+
+
+def test_legacy_password_hash_still_logs_in_and_is_upgraded(real_auth):
+    from app.database import ensure_default_admin
+    from app.services import auth
+
+    settings = get_settings()
+    legacy_hash, salt = auth.hash_password(settings.superuser_password, iterations=auth.LEGACY_PBKDF2_ITERATIONS)
+    with SessionLocal() as db:
+        db.admin_users.update_one(
+            {"username": settings.superuser_username},
+            {"$set": {"password_hash": legacy_hash, "salt": salt}, "$unset": {"iterations": ""}},
+        )
+    login_resp = TestClient(app).post("/api/auth/login", json={
+        "username": settings.superuser_username,
+        "password": settings.superuser_password,
+    })
+    assert login_resp.status_code == 200
+
+    with SessionLocal() as db:
+        ensure_default_admin(db)
+        upgraded = db.admin_users.find_one({"username": settings.superuser_username})
+    assert upgraded["iterations"] == auth.PBKDF2_ITERATIONS
+    assert upgraded["password_hash"] != legacy_hash
+
+
+def test_cross_origin_writes_are_rejected_and_responses_carry_security_headers(clean_database):
+    browser = TestClient(app)
+    foreign = browser.post("/api/batches", json={"name": "From elsewhere"}, headers={"Origin": "https://evil.example"})
+    assert foreign.status_code == 403
+
+    same_site = browser.post(
+        "/api/batches", json={"name": "From the app"}, headers={"Origin": get_settings().frontend_origin}
+    )
+    assert same_site.status_code == 200
+    assert same_site.headers["x-content-type-options"] == "nosniff"
+    assert same_site.headers["x-frame-options"] == "DENY"
+    assert same_site.headers["referrer-policy"] == "no-referrer"
+
+
+def test_public_certificate_verification_and_download(real_auth, tmp_path):
+    settings = get_settings()
 
     # Non-existent code returns 404
     missing = client.get("/api/verify/FOSS-NOT-FOUND")
@@ -141,9 +206,8 @@ def test_public_certificate_verification_and_download(clean_database, tmp_path):
     assert len(download_resp.content) > 0
 
 
-def test_revoke_and_reactivate_certificate(clean_database, tmp_path):
+def test_revoke_and_reactivate_certificate(real_auth, tmp_path):
     settings = get_settings()
-    settings.auth_required = True
 
     # 1. Login as admin
     login_resp = client.post("/api/auth/login", json={
@@ -190,7 +254,7 @@ def test_revoke_and_reactivate_certificate(clean_database, tmp_path):
         part_id = part.id
 
     # 3. Unauthenticated revoke is rejected
-    unauth_resp = client.post(f"/api/batches/{batch_id}/participants/{part_id}/revoke", json={"reason": "Wrong person"})
+    unauth_resp = TestClient(app).post(f"/api/batches/{batch_id}/participants/{part_id}/revoke", json={"reason": "Wrong person"})
     assert unauth_resp.status_code == 401
 
     # 4. Authenticated admin revokes the certificate

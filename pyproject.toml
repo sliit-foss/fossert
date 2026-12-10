@@ -2,8 +2,7 @@
 name = "fossert"
 version = "1.0.0"
 description = "Certificate generation, Gmail SMTP delivery and public verification for SLIIT FOSS events"
-readme = "README.md"
-license = { file = "LICENSE" }
+license = { text = "MIT" }
 authors = [{ name = "Nipun Pramodya Jayasinghe" }]
 maintainers = [{ name = "SLIIT FOSS Community" }]
 requires-python = ">=3.12"

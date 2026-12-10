@@ -1,32 +1,31 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12-slim
 
-# System dependencies for Pillow, WeasyPrint/cairo/pango if needed, and TrueType fonts
+# FreeType and TrueType fonts for certificate rendering
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     libfreetype6 \
     fonts-dejavu-core \
     fonts-liberation \
     ca-certificates \
-    curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy dependency files first for layer caching
+# pyproject.toml finds the package under backend/, so the source must be present to install
 COPY pyproject.toml .
+COPY backend/app ./backend/app
 
-# Install dependencies
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir .
 
-# Copy backend source code
-COPY backend/app ./app
+# Run as an unprivileged user that owns only the data directory
+RUN useradd --system --uid 10001 --home-dir /app fossert && \
+    mkdir -p /app/data/uploads /app/data/generated && \
+    chown -R fossert /app/data
+USER fossert
 
-# Create persistent storage directories
-RUN mkdir -p /app/data/uploads /app/data/generated
-
-# Environment variables defaults
+# Behind a reverse proxy, set FORWARDED_ALLOW_IPS to the proxy's address so login
+# limits see the real client address. It is not trusted by default.
 ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/app/data \
     MONGODB_URI=mongodb://localhost:27017 \
@@ -35,4 +34,4 @@ ENV PYTHONUNBUFFERED=1 \
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port ${PORT:-8000}"]

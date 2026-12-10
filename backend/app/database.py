@@ -278,7 +278,8 @@ def ensure_default_admin(db: Database) -> None:
     if not settings.superuser_password:
         return
     existing = db.admin_users.find_one({"username": settings.superuser_username})
-    from .services.auth import hash_password, verify_password
+    from .services.auth import LEGACY_PBKDF2_ITERATIONS, PBKDF2_ITERATIONS, hash_password, verify_password
+    now = datetime.now(timezone.utc)
     if not existing:
         pw_hash, salt = hash_password(settings.superuser_password)
         db.admin_users.insert_one({
@@ -286,16 +287,20 @@ def ensure_default_admin(db: Database) -> None:
             "username": settings.superuser_username,
             "password_hash": pw_hash,
             "salt": salt,
-            "created_at": datetime.now(timezone.utc),
+            "iterations": PBKDF2_ITERATIONS,
+            "created_at": now,
         })
-    else:
-        # If the password in environment variables has changed, synchronize the stored hash
-        if not verify_password(settings.superuser_password, existing.get("password_hash", ""), existing.get("salt", "")):
-            pw_hash, salt = hash_password(settings.superuser_password)
-            db.admin_users.update_one(
-                {"_id": existing["_id"]},
-                {"$set": {"password_hash": pw_hash, "salt": salt, "updated_at": datetime.now(timezone.utc)}},
-            )
+        return
+    # Keep the stored hash in step with the configured password and the current work factor.
+    stored_iterations = existing.get("iterations", LEGACY_PBKDF2_ITERATIONS)
+    if stored_iterations != PBKDF2_ITERATIONS or not verify_password(
+        settings.superuser_password, existing.get("password_hash", ""), existing.get("salt", ""), stored_iterations
+    ):
+        pw_hash, salt = hash_password(settings.superuser_password)
+        db.admin_users.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {"password_hash": pw_hash, "salt": salt, "iterations": PBKDF2_ITERATIONS, "updated_at": now}},
+        )
 
 
 def ensure_schema(db: Database | None = None) -> None:

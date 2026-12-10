@@ -7,6 +7,11 @@ from PIL import ImageFont
 
 from app.config import get_settings
 from app.database import ensure_schema, set_test_db
+from app.models import AdminUser
+from app.services import auth
+
+# The production work factor would add seconds of hashing to every test.
+auth.PBKDF2_ITERATIONS = 1_000
 
 # Initialize test database early so test collection doesn't attempt to connect to live MongoDB
 _mock_client = mongomock.MongoClient()
@@ -20,11 +25,15 @@ def clean_database():
     mock_db = mock_client["test_certloop"]
     set_test_db(mock_db)
 
+    from app.main import app
+
     settings = get_settings()
-    settings.auth_required = False
     settings.superuser_username = "admin"
     settings.superuser_password = "test-admin-secret-password"
     ensure_schema(mock_db)
+    # Tests act as a signed-in admin unless they ask for real_auth.
+    app.dependency_overrides[auth.get_current_admin] = lambda: AdminUser(id="test-admin", username="admin")
+    auth.login_limiter.reset()
     settings.max_emails_per_day = 200
     settings.email_send_delay_seconds = 0
     settings.min_email_send_delay_seconds = 0
@@ -36,7 +45,15 @@ def clean_database():
     settings.smtp_timeout_seconds = 30
     settings.smtp_data_timeout_seconds = 300
     yield
+    app.dependency_overrides.clear()
     set_test_db(_mock_db)
+
+
+@pytest.fixture
+def real_auth(clean_database):
+    from app.main import app
+
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture

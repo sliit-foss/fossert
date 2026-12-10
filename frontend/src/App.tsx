@@ -37,7 +37,7 @@ import KeyboardArrowLeftIcon from "@mui/icons-material/KeyboardArrowLeft";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import { Rnd } from "react-rnd";
-import { api, ApiError, getAdminToken } from "./api";
+import { api, ApiError } from "./api";
 import type { Batch, Region, Status } from "./types";
 import ParticipantTable from "./components/ParticipantTable";
 import AllowanceCards from "./components/AllowanceCards";
@@ -317,9 +317,7 @@ export default function App() {
   useEffect(() => {
     if (!batch || !adminUser) return;
     const sessionId = batch.id;
-    const token = getAdminToken();
-    const eventUrl = `/api/batches/${sessionId}/events${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-    const source = new EventSource(eventUrl);
+    const source = new EventSource(`/api/batches/${sessionId}/events`);
     source.onmessage = (e) => {
       const update = JSON.parse(e.data) as Batch;
       if (activeSessionId.current === sessionId && update.id === sessionId)
@@ -1474,7 +1472,7 @@ export default function App() {
         </Button>
         <Button
           component="a"
-          href={`/api/batches/${batch.id}/zip${getAdminToken() ? `?token=${encodeURIComponent(getAdminToken()!)}` : ""}`}
+          href={`/api/batches/${batch.id}/zip`}
           startIcon={<DownloadIcon />}
           disabled={!currentCertificate}
         >
@@ -1686,7 +1684,7 @@ export default function App() {
         </Button>
         <Button
           component="a"
-          href={`/api/batches/${batch.id}/report${getAdminToken() ? `?token=${encodeURIComponent(getAdminToken()!)}` : ""}`}
+          href={`/api/batches/${batch.id}/report`}
           startIcon={<DownloadIcon />}
         >
           Export Report

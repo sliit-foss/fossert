@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,7 +37,13 @@ class Settings(BaseSettings):
     superuser_username: str = "admin"
     superuser_password: str = ""
     auth_session_hours: int = 72
-    auth_required: bool = True
+
+    @field_validator("superuser_password")
+    @classmethod
+    def superuser_password_is_long_enough(cls, value: str) -> str:
+        if value and len(value) < 12:
+            raise ValueError("SUPERUSER_PASSWORD must be at least 12 characters")
+        return value
 
     @property
     def smtp_aliases(self) -> list[str]:

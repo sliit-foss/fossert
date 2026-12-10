@@ -107,7 +107,7 @@ describe("AdminLoginModal", () => {
   it("submits superuser credentials and calls onSuccess", async () => {
     const onSuccess = vi.fn();
     const onClose = vi.fn();
-    vi.spyOn(api, "login").mockResolvedValue({ token: "test-token-123", username: "admin" });
+    vi.spyOn(api, "login").mockResolvedValue({ username: "admin" });
 
     render(
       <AdminLoginModal
